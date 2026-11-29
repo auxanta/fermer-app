@@ -1,0 +1,8 @@
+{
+  "appId": "app.fermer.mobile",
+  "appName": "Фермер",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

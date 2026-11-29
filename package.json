@@ -1,0 +1,14 @@
+{
+  "name": "fermer-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Фермер: облік полів, сівозміни, витрат і журнал обприскувань",
+  "scripts": {
+    "serve": "npx --yes http-server www -p 8080 -c-1"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/cli": "^7.4.0",
+    "@capacitor/core": "^7.4.0"
+  }
+}
