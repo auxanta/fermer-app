@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const KEY='fermer-data-v1',VERSION='0.1.0';
+const KEY='fermer-data-v1',VERSION='0.2.0';
 const LOC={uk:'uk-UA',en:'en-GB',de:'de-DE',pl:'pl-PL',ru:'ru-RU'},LI={uk:0,en:1,de:2,pl:3,ru:4};
 const CUR={EUR:'€',UAH:'₴',PLN:'zł',USD:'$'};
 const CROPS={
@@ -18,6 +18,22 @@ const CATS=['own','out','fuel','ppp','fert','seed','other'];
 const NOZ=[['01','#f28c28',.4],['015','#3f9b3f',.6],['02','#f2d12e',.8],['03','#2f80d0',1.2],['04','#d03a2f',1.6],['05','#8a5a3a',2],['06','#8c8f94',2.4],['08','#f5f5f5',3.2]];
 const FERT={N:[['an',34.4,420],['kas',32,330],['urea',46,450]],P:[['ssp',19,300],['dsp',46,580]],K:[['mop',60,480],['sop',50,600]]};
 const SUPPLY={low:.2,mid:.4,high:.6};
+const MICRO=['B','Zn','Mn','Cu','Mo','S','Mg'];
+const MBASE={B:.4,Zn:.6,Mn:.8,Cu:.3,Mo:.05,S:25,Mg:20};
+const MSENS={wheat:[0,1,2,2,0,1,0],barley:[0,1,2,1,0,1,0],corn:[1,2,1,1,0,1,1],sun:[2,1,1,0,0,1,1],rape:[2,1,2,1,1,2,1],soy:[1,1,2,0,2,1,0],pea:[1,1,1,0,2,1,0],fallow:[0,0,0,0,0,0,0]};
+const ZONES=['ua_pol','ua_fs','ua_st','eu_c','eu_s'];
+/* rate: тис. схожих насінин/га по зонах; win: вікно сівби MM-DD по зонах; індикативні дані */
+const SOW={
+ wheat:{tkw:42,depth:[4,6],row:[12.5,15],temp:[12,14],rate:[5000,4800,4500,4200,4000],win:[['09-05','09-20'],['09-15','10-01'],['09-25','10-10'],['09-25','10-20'],['10-25','12-10']]},
+ barley:{tkw:42,depth:[3,5],row:[12.5,15],temp:[4,6],rate:[4500,4500,4200,4000,3500],win:[['03-25','04-15'],['03-20','04-10'],['03-10','03-30'],['03-10','04-10'],['01-15','03-01']]},
+ corn:{tkw:300,depth:[5,6],row:[70,75],temp:[8,10],rate:[60,65,55,80,75],win:[['04-25','05-10'],['04-20','05-05'],['04-15','04-30'],['04-20','05-10'],['03-25','04-25']]},
+ sun:{tkw:60,depth:[5,7],row:[70,70],temp:[8,10],rate:[55,52,45,50,45],win:[['04-25','05-10'],['04-20','05-05'],['04-12','04-30'],['04-15','05-05'],['03-20','04-20']]},
+ rape:{tkw:5,depth:[2,3],row:[15,45],temp:[15,18],rate:[500,500,450,500,400],win:[['08-15','08-30'],['08-20','09-05'],['08-25','09-10'],['08-20','09-10'],['09-10','10-10']]},
+ soy:{tkw:170,depth:[4,5],row:[45,45],temp:[10,12],rate:[600,600,550,500,500],win:[['04-28','05-12'],['04-25','05-10'],['04-20','05-05'],['04-25','05-15'],['04-10','05-10']]},
+ pea:{tkw:200,depth:[5,6],row:[15,15],temp:[4,6],rate:[1000,1000,900,1000,900],win:[['03-30','04-15'],['03-25','04-10'],['03-15','04-01'],['03-10','04-10'],['02-01','03-15']]}
+};
+function zoneOf(f){let la,lo;if(f&&f.poly&&f.poly.length>=3){la=f.poly.reduce((a,p)=>a+p[0],0)/f.poly.length;lo=f.poly.reduce((a,p)=>a+p[1],0)/f.poly.length}else if(lastFix){la=lastFix[0];lo=lastFix[1]}else return null;
+  if(lo>=22&&lo<=41&&la>=44&&la<=52.6)return la>=50.6?'ua_pol':la>=48.4?'ua_fs':'ua_st';return la>=45?'eu_c':'eu_s'}
 const TABS=[['fields','🗺️'],['plan','🔄'],['costs','💶'],['tools','🧮'],['journal','📒']];
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -237,7 +253,7 @@ function assetEvForm(id){
 
 /* tools */
 function vTools(){
-  const tabs=['spray','nozzle','fert'];
+  const tabs=['spray','nozzle','fert','sow'];
   let h=`<div class="seg">${tabs.map(k=>`<button class="${S.ttab===k?'on':''}" data-act="ttab" data-k="${k}">${esc(t('calc_'+k))}</button>`).join('')}</div>`;
   if(S.ttab==='spray')h+=`<div class="card"><div class="g2">
     <div><label>${esc(t('area'))} (${esc(t('ha'))})</label><input id="s-a" inputmode="decimal" value="10"></div>
@@ -252,13 +268,25 @@ function vTools(){
     <div><label>${esc(t('spacing'))} (cm)</label><input id="n-s" inputmode="decimal" value="50"></div>
     <div><label>${esc(t('pressure'))} (bar)</label><input id="n-p" inputmode="decimal" value="3"></div></div></div><div id="calc-out"></div>`;
   if(S.ttab==='fert'){
-    const f0=S.fields[0];
+    const lv=(id,sel)=>`<select id="${id}">${opt('low',t('low'),sel)}${opt('mid',t('mid'),sel)}${opt('high',t('high'),sel)}</select>`;
     h+=`<div class="card"><label>${esc(t('field'))}</label><select id="f-f">${opt('','— '+t('manual'),'')}${S.fields.map(f=>opt(f.id,f.name,'')).join('')}</select>
-    <div class="g2"><div><label>${esc(t('crop'))}</label><select id="f-c">${cropOpts('wheat')}</select></div><div><label>${esc(t('predecessor'))}</label><select id="f-pr">${cropOpts('fallow')}</select></div>
-    <div><label>${esc(t('area'))} (${esc(t('ha'))})</label><input id="f-a" inputmode="decimal" value="1"></div><div><label>${esc(t('plannedYield'))} (t/${esc(t('ha'))})</label><input id="f-y" inputmode="decimal" value="6"></div>
+    <div class="g2"><div><label>${esc(t('crop'))}</label><select id="f-c">${cropOpts('wheat')}</select></div><div><label>${esc(t('predecessor'))}</label><select id="f-pr">${opt('none',t('noPred'),'')}${cropOpts('fallow')}</select></div>
+    <div><label>${esc(t('area'))} (${esc(t('ha'))})</label><input id="f-a" inputmode="decimal" value="1"></div><div><label>${esc(t('plannedYield'))} (t/${esc(t('ha'))})</label><input id="f-y" inputmode="decimal" value="6"></div></div>
+    <details id="f-soil" open><summary style="margin:10px 0 4px;font-weight:600">${esc(t('soilQuality'))}</summary><div class="mut">${esc(t('soilHint'))}</div>
+    <div class="g2"><div><label>${esc(t('humus'))} (%)</label><input id="f-hu" inputmode="decimal" value="3"></div><div><label>pH</label><input id="f-ph" inputmode="decimal" value="6.5"></div>
     <div><label>${esc(t('soilN'))} (kg N/${esc(t('ha'))})</label><input id="f-sn" inputmode="decimal" value="50"></div><div><label>${esc(t('nEff'))} (%)</label><input id="f-ne" inputmode="decimal" value="70"></div>
-    <div><label>${esc(t('soilP'))}</label><select id="f-sp">${opt('low',t('low'))}${opt('mid',t('mid'),'mid')}${opt('high',t('high'))}</select></div><div><label>${esc(t('soilK'))}</label><select id="f-sk">${opt('low',t('low'))}${opt('mid',t('mid'),'mid')}${opt('high',t('high'))}</select></div></div>
-    <div class="g3"><div><label>N</label><select id="f-pn">${FERT.N.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div><div><label>P₂O₅</label><select id="f-pp">${FERT.P.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div><div><label>K₂O</label><select id="f-pk">${FERT.K.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div></div></div><div id="calc-out"></div>`;}
+    <div><label>${esc(t('soilP'))}</label>${lv('f-sp','mid')}</div><div><label>${esc(t('soilK'))}</label>${lv('f-sk','mid')}</div></div>
+    <h3>${esc(t('microTitle'))}</h3><div class="g3">${MICRO.map(m=>`<div><label>${esc(t('mn_'+m))}</label>${lv('f-m-'+m,'mid')}</div>`).join('')}</div></details>
+    <div class="g3" style="margin-top:10px"><div><label>N</label><select id="f-pn">${FERT.N.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div><div><label>P₂O₅</label><select id="f-pp">${FERT.P.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div><div><label>K₂O</label><select id="f-pk">${FERT.K.map((x,i)=>opt(i,t('fert_'+x[0]))).join('')}</select></div></div>
+    <h3>${esc(t('appliedTitle'))}</h3><div class="g3"><div><label>N</label><input id="f-an" inputmode="decimal"></div><div><label>P₂O₅</label><input id="f-ap" inputmode="decimal"></div><div><label>K₂O</label><input id="f-ak" inputmode="decimal"></div></div>
+    <div class="row" style="margin-top:6px"><button class="btn sm sec" data-act="fert-reset">↺ ${esc(t('resetRec'))}</button><span class="mut grow">${esc(t('appliedHint'))}</span></div></div><div id="calc-out"></div>`;}
+  if(S.ttab==='sow'){
+    const zs=S.zone||(S.lang==='uk'||S.lang==='ru'?'ua_fs':'eu_c');
+    h+=`<div class="card"><label>${esc(t('field'))}</label><select id="sw-f">${opt('','— '+t('manual'),'')}${S.fields.map(f=>opt(f.id,f.name,'')).join('')}</select>
+    <div class="g2"><div><label>${esc(t('zone'))}</label><select id="sw-z">${ZONES.map(z=>opt(z,t('zone_'+z),zs)).join('')}</select></div><div><label>${esc(t('crop'))}</label><select id="sw-c">${Object.keys(SOW).map(k=>opt(k,cname(k),'wheat')).join('')}</select></div>
+    <div><label>${esc(t('area'))} (${esc(t('ha'))})</label><input id="sw-a" inputmode="decimal" value="1"></div><div><label>${esc(t('seedDensity'))}</label><input id="sw-d" inputmode="decimal"></div>
+    <div><label>${esc(t('tkw'))}</label><input id="sw-t" inputmode="decimal"></div><div><label>${esc(t('priceKg'))} (${CUR[S.cur]})</label><input id="sw-p" inputmode="decimal" value="0"></div>
+    <div><label>${esc(t('germ'))} (%)</label><input id="sw-g" inputmode="decimal" value="95"></div><div><label>${esc(t('purity'))} (%)</label><input id="sw-u" inputmode="decimal" value="98"></div></div><div id="sw-note" class="mut"></div></div><div id="calc-out"></div>`;}
   return h;
 }
 function toolsCalc(){
@@ -270,18 +298,43 @@ function toolsCalc(){
   if(S.ttab==='nozzle'){const R=v('n-r'),V=v('n-v'),Sp=v('n-s'),P=v('n-p');if(!(R>0&&V>0&&Sp>0&&P>0)){o.innerHTML='';return}
     const need=R*V*(Sp/100)/600;const rows=NOZ.map(n=>{const fl=n[2]*Math.sqrt(P/3),rate=fl*600/(V*(Sp/100));return{n,fl,rate,d:Math.abs(rate-R)}});const best=rows.reduce((a,b)=>b.d<a.d?b:a);
     o.innerHTML=`<div class="alert i">${esc(t('needFlow'))}: <b>${NF2.format(need)} l/min</b></div><div class="scroll"><table class="tbl"><thead><tr><th>ISO</th><th>${esc(t('flow'))}</th><th>l/${esc(t('ha'))}</th></tr></thead><tbody>${rows.map(x=>`<tr class="${x.n===best.n?'hl':''}"><td><i class="sw" style="background:${x.n[1]};border:1px solid #888"></i>${x.n[0]}</td><td>${NF2.format(x.fl)}</td><td>${NF.format(x.rate)}</td></tr>`).join('')}</tbody></table></div><div class="mut">${esc(t('nozHint'))}</div>${P<1.5||P>5?`<div class="alert">${esc(t('pressWarn'))}</div>`:''}`}
-  if(S.ttab==='fert'){const c=CROPS[$('#f-c').value],pr=CROPS[$('#f-pr').value],A=v('f-a'),Yd=v('f-y'),sn=v('f-sn'),ne=Math.max(v('f-ne'),1)/100;
+  if(S.ttab==='fert'){const c=CROPS[$('#f-c').value],none=$('#f-pr').value==='none',pr=none?{leave:0}:CROPS[$('#f-pr').value],A=v('f-a'),Yd=v('f-y'),sn=v('f-sn'),ne=Math.max(v('f-ne'),1)/100;
     const upN=Yd*c.u[0],upP=Yd*c.u[1],upK=Yd*c.u[2];
     const credit=pr.leave,fixed=upN*c.fix;const nNeed=Math.max(0,upN-sn-credit-fixed),nRate=nNeed/ne;
-    const pNeed=upP*(1-SUPPLY[$('#f-sp').value]),kNeed=upK*(1-SUPPLY[$('#f-sk').value]);
+    const shP=SUPPLY[$('#f-sp').value],shK=SUPPLY[$('#f-sk').value];const pNeed=upP*(1-shP),kNeed=upK*(1-shK);
+    [['f-an',nRate],['f-ap',pNeed],['f-ak',kNeed]].forEach(([id,r])=>{const e=$('#'+id);if(!e.dataset.touched)e.value=Math.round(r)});
+    const aN=v('f-an'),aP=v('f-ap'),aK=v('f-ak');
     const pn=FERT.N[+$('#f-pn').value],pp=FERT.P[+$('#f-pp').value],pk=FERT.K[+$('#f-pk').value];
-    const kg=(n,fe)=>n/(fe[1]/100),rows=[['N',nRate,pn],['P₂O₅',pPrep(pNeed),pp],['K₂O',pPrep(kNeed),pk]];
-    function pPrep(x){return x}
+    const kg=(n,fe)=>n/(fe[1]/100),rows=[['N',nRate,pn],['P₂O₅',pNeed,pp],['K₂O',kNeed,pk]];
     let cost=0;const lines=rows.map(r=>{const k=kg(r[1],r[2]),c1=k*r[2][2]/1000;cost+=c1;return`<tr><td>${r[0]}</td><td>${NF.format(r[1])}</td><td>${esc(t('fert_'+r[2][0]))}</td><td>${NF.format(k)}</td><td>${NF.format(k*A)}</td></tr>`}).join('');
-    o.innerHTML=`<div class="scroll"><table class="tbl"><thead><tr><th></th><th>kg/${esc(t('ha'))}</th><th>${esc(t('product'))}</th><th>kg/${esc(t('ha'))}</th><th>${esc(t('total'))} kg</th></tr></thead><tbody>${lines}</tbody></table></div>
-    <div class="kpi"><div><b>${NF.format(upN)}/${NF.format(upP)}/${NF.format(upK)}</b><span>${esc(t('uptake'))} N/P₂O₅/K₂O</span></div><div><b>${NF.format(credit+fixed)} kg N</b><span>${esc(t('nCredit'))}</span></div><div><b>${money(cost)}/${esc(t('ha'))}</b><span>${esc(t('fertCost'))}</span></div><div><b>${money(cost*A)}</b><span>${esc(t('total'))}</span></div></div><div class="mut">${esc(t('fertHint'))}</div>`}
+    const bal=(lab,sup,up)=>{const d=sup-up,tol=Math.max(2,up*.05),k=up<=0||Math.abs(d)<=tol?'y':d>0?'g':'r';
+      return`<div class="tile ${k}"><span>${lab}</span><b>${d>0&&k!=='y'?'+':''}${NF.format(d)} kg/${esc(t('ha'))}</b><small>${esc(t(k==='g'?'gain':k==='r'?'loss':'neutral'))}</small></div>`};
+    const tN=bal('N',aN*ne+credit+fixed+sn,upN),tP=bal('P₂O₅',aP+shP*upP,upP),tK=bal('K₂O',aK+shK*upK,upK);
+    const mi=MICRO.map((m,i)=>{const cl=$('#f-m-'+m).value,sv=MSENS[$('#f-c').value][i];let r=0;if(cl==='low')r=sv===2?1:sv===1?.7:.4;else if(cl==='mid'&&sv===2)r=.5;r*=MBASE[m];
+      const k=cl==='high'?'g':cl==='mid'?'y':'r';const un=(m==='S'||m==='Mg')?'kg':'kg';
+      return`<div class="tile ${k}"><span>${esc(t('mn_'+m))}</span><b>${r?NF2.format(r):'—'}</b><small>${r?esc(t(m==='S'||m==='Mg'?'soilApp':'foliar')):esc(t(k==='g'?'microOk':'microWatch'))}</small></div>`}).join('');
+    const ph=v('f-ph'),hu=v('f-hu');const warns=[];if(ph>0&&ph<5.5)warns.push(t('phLow'));if(ph>7.5)warns.push(t('phHigh'));if(hu>0&&hu<2)warns.push(t('humusLow'));if(none)warns.push(t('noPredHint'));
+    o.innerHTML=`<h3>${esc(t('balance'))}</h3><div class="g3">${tN}${tP}${tK}</div><div class="mut">${esc(t('balLegend'))}</div>
+    <h3>${esc(t('recommended'))}</h3><div class="scroll"><table class="tbl"><thead><tr><th></th><th>kg/${esc(t('ha'))}</th><th>${esc(t('product'))}</th><th>kg/${esc(t('ha'))}</th><th>${esc(t('total'))} kg</th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="kpi"><div><b>${NF.format(upN)}/${NF.format(upP)}/${NF.format(upK)}</b><span>${esc(t('uptake'))} N/P₂O₅/K₂O</span></div><div><b>${NF.format(credit+fixed)} kg N</b><span>${esc(t('nCredit'))}</span></div><div><b>${money(cost)}/${esc(t('ha'))}</b><span>${esc(t('fertCost'))}</span></div><div><b>${money(cost*A)}</b><span>${esc(t('total'))}</span></div></div>
+    <h3>${esc(t('microRec'))} <span class="mut">(kg/${esc(t('ha'))})</span></h3><div class="g3">${mi}</div>${warns.map(w=>`<div class="alert">⚠ ${esc(w)}</div>`).join('')}<div class="mut">${esc(t('fertHint'))}</div>`}
+  if(S.ttab==='sow'){
+    const cr=$('#sw-c').value,z=$('#sw-z').value,zi=ZONES.indexOf(z),d=SOW[cr];
+    if(!$('#sw-d').dataset.init){sowDefaults();$('#sw-d').dataset.init=1}
+    const A=v('sw-a'),dens=v('sw-d'),tk=v('sw-t'),ge=v('sw-g')/100,pu=v('sw-u')/100,P=v('sw-p');
+    if(!(dens>0&&tk>0&&ge>0&&pu>0)){o.innerHTML='';return}
+    const kgha=dens*tk/1000/ge/pu,tot=kgha*A,cost=tot*P,w=d.win[zi];
+    const y=S.year,dt=m=>y+'-'+m,nowS=today(),isNow=yrOf(nowS)===y;
+    const st=!isNow?'':nowS<dt(w[0])?'w':nowS>dt(w[1])?'r':'g';
+    o.innerHTML=`<div class="tile ${st==='w'?'y':st||'y'}" style="margin:8px 0"><span>${esc(t('sowWindow'))}</span><b>${dfmt(dt(w[0]))} – ${dfmt(dt(w[1]))}</b><small>${st==='g'?esc(t('winOpen')):st==='w'?esc(t('winNot')):st==='r'?esc(t('winClosed')):esc(cname(cr))+' · '+esc(t('zone_'+z))}</small></div>
+    <div class="kpi"><div><b>${NF1.format(kgha)} kg/${esc(t('ha'))}</b><span>${esc(t('seedRate'))}</span></div><div><b>${NF.format(tot)} kg</b><span>${esc(t('seedTotal'))}</span></div>
+    <div><b>${NF1.format(d.depth[0])}–${NF1.format(d.depth[1])} cm</b><span>${esc(t('sowDepth'))}</span></div><div><b>${NF1.format(d.row[0])}${d.row[1]!==d.row[0]?'–'+NF1.format(d.row[1]):''} cm</b><span>${esc(t('rowSp'))}</span></div>
+    <div><b>${d.temp[0]}–${d.temp[1]} °C</b><span>${esc(t('soilTemp'))}</span></div>${P?`<div><b>${money(cost)}</b><span>${esc(t('seedCost'))}</span></div>`:''}</div>
+    ${cost>0?`<div class="row"><button class="btn sm sec" data-act="sow-cost" data-amount="${cost.toFixed(2)}" data-note="${esc(cname(cr)+' '+NF.format(tot)+' kg')}" data-fid="${esc($('#sw-f').value)}">＋ ${esc(t('toCosts'))}</button></div>`:''}
+    <div class="mut" style="margin-top:8px">${esc(t('sowHint'))}</div>`}
 }
-function fertFill(){const f=field($('#f-f').value);if(!f)return;const c=planOf(f,S.year),p=planOf(f,S.year-1);if(c){$('#f-c').value=c;$('#f-y').value=expOf(f,S.year).y}if(p)$('#f-pr').value=p;$('#f-a').value=f.ha||1}
+function sowDefaults(){const cr=$('#sw-c').value,zi=ZONES.indexOf($('#sw-z').value),d=SOW[cr];$('#sw-d').value=d.rate[zi];$('#sw-t').value=d.tkw}
+function fertFill(){['f-an','f-ap','f-ak'].forEach(id=>{delete $('#'+id).dataset.touched});const f=field($('#f-f').value);if(!f)return;const c=planOf(f,S.year),p=planOf(f,S.year-1);if(c){$('#f-c').value=c;$('#f-y').value=expOf(f,S.year).y}$('#f-pr').value=p||'none';$('#f-a').value=f.ha||1}
 
 /* journal */
 function phiDate(date,days){if(!date||!(days>0))return'';const d=new Date(date+'T12:00:00');d.setDate(d.getDate()+Math.round(days));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
@@ -374,6 +427,8 @@ const ACT={
   'spray-new':el=>sprayForm(el.dataset.id),'spray-edit':el=>sprayForm('',el.dataset.id),
   'spray-del':el=>{S.spray=S.spray.filter(c=>c.id!==el.dataset.id);save();closeSheet();render()},
   'spray-export':exportSpray,
+  'fert-reset':()=>{['f-an','f-ap','f-ak'].forEach(id=>{delete $('#'+id).dataset.touched});toolsCalc()},
+  'sow-cost':el=>{const am=num(el.dataset.amount);if(!(am>0))return;S.costs.push({id:uid(),fid:el.dataset.fid||'',date:today(),op:'bseed',cat:'seed',amount:am,litres:0,note:el.dataset.note});save();toast(t('saved'))},
   'exp-share':el=>doShare(el.dataset.n,el.dataset.m),
   'exp-copy':()=>{const e=$('#exp');e.select();try{navigator.clipboard.writeText(e.value).then(()=>toast(t('copied')),()=>document.execCommand('copy'))}catch(x){document.execCommand('copy')}},
   backup:()=>exportSheet('fermer-backup.json',JSON.stringify(S,null,1),'application/json'),
@@ -392,9 +447,11 @@ document.addEventListener('change',e=>{const el=e.target;
   if(el.id==='set-o'){S.operator=el.value;save();return}
   if(el.id==='cop'&&OPS[el.value])$('#ccat').value=OPS[el.value];
   if(el.id==='f-f'){fertFill();toolsCalc();return}
+  if(el.id==='sw-f'){const f=field(el.value);if(f){$('#sw-a').value=f.ha||1;const c=planOf(f,S.year);if(c&&SOW[c])$('#sw-c').value=c;const z=zoneOf(f);if(z){$('#sw-z').value=z;S.zone=z;save();$('#sw-note').textContent=t('zoneAuto')}}sowDefaults();toolsCalc();return}
+  if(el.id==='sw-c'||el.id==='sw-z'){if(el.id==='sw-z'){S.zone=el.value;save()}sowDefaults();toolsCalc();return}
   if(el.id==='sf-f'){const f=field(el.value);if(f){$('#sf-a').value=f.ha||'';const c=planOf(f,S.year);if(c)$('#sf-c').value=c}}
 });
-document.addEventListener('input',e=>{const el=e.target;if(S.tab==='tools'&&el.closest('#view'))toolsCalc();if(el.closest('#sf'))sprayWarn()});
+document.addEventListener('input',e=>{const el=e.target;if(/^f-a[npk]$/.test(el.id))el.dataset.touched=1;if(S.tab==='tools'&&el.closest('#view'))toolsCalc();if(el.closest('#sf'))sprayWarn()});
 
 /* ---------- boot ---------- */
 render();
