@@ -1,5 +1,5 @@
-const V='fermer-v1';
-const SHELL=['./','index.html','styles.css','app.js','i18n.js','manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/leaflet/images/marker-icon.png','vendor/leaflet/images/layers.png','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png'];
+const V='fermer-v2';
+const SHELL=['./','index.html','styles.css','app.js','i18n.js','reports.js','vendor/html2pdf/html2pdf.bundle.min.js','manifest.webmanifest','vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/leaflet/images/marker-icon.png','vendor/leaflet/images/layers.png','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png'];
 const TILES='fermer-tiles-v1',MAXT=800;
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==V&&k!==TILES).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});

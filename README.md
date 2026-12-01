@@ -5,7 +5,7 @@
 Мови: uk, en, de, pl, ru. Працює офлайн, дані зберігаються на пристрої (localStorage), є резервна копія JSON.
 
 ## Структура
-- `www/` веб-застосунок (PWA), без збірки
+- `www/` веб-застосунок (PWA), без збірки; `reports.js` звіти (друк / PDF)
 - `.github/workflows/pages.yml` публікація на GitHub Pages
 - `.github/workflows/android.yml` збірка APK (Capacitor) і публікація в Releases як `latest`
 
