@@ -1,6 +1,6 @@
 (()=>{
 'use strict';
-const KEY='fermer-data-v1',VERSION='0.3.0';
+const KEY='fermer-data-v1',VERSION='0.4.0';
 const LOC={uk:'uk-UA',en:'en-GB',de:'de-DE',pl:'pl-PL',ru:'ru-RU'},LI={uk:0,en:1,de:2,pl:3,ru:4};
 const CUR={EUR:'€',UAH:'₴',PLN:'zł',USD:'$'};
 const CROPS={
@@ -392,6 +392,7 @@ function settingsSheet(){
   <label>${esc(t('language'))}</label><select id="set-l">${Object.keys(LOC).map(k=>opt(k,t('lang_'+k),S.lang)).join('')}</select>
   <label>${esc(t('farm'))}</label><input id="set-fm" value="${esc(S.farm||'')}">
   <div class="g2"><div><label>${esc(t('currency'))}</label><select id="set-c">${Object.keys(CUR).map(k=>opt(k,k+' '+CUR[k],S.cur)).join('')}</select></div><div><label>${esc(t('operator'))}</label><input id="set-o" value="${esc(S.operator)}"></div></div>
+  ${window.__account?window.__account.settingsHtml():''}
   <h3>${esc(t('backup'))}</h3><div class="row"><button class="btn sec grow" data-act="backup">⤓ ${esc(t('export'))}</button><button class="btn sec grow" data-act="restore">⤒ ${esc(t('import'))}</button></div>
   <h3>${esc(t('install'))}</h3><div class="mut">${esc(t('installHint'))}</div>
   <div class="mut" style="margin-top:10px">${esc(t('dataLocal'))}</div>

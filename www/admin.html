@@ -1,0 +1,51 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Фермер — адмін: промокоди</title>
+<style>
+body{font:15px system-ui,sans-serif;margin:0;padding:16px;max-width:760px;margin-inline:auto;background:#f4f6f1;color:#1c2a1f}
+@media (prefers-color-scheme:dark){body{background:#121813;color:#e8efe6}input,select{background:#1b231c;color:inherit}}
+h1{font-size:20px}input,select,button{font:inherit;padding:8px;border:1px solid #9aa89c;border-radius:8px;margin:2px 0}
+button{background:#2f6b3a;color:#fff;border-color:#2f6b3a;cursor:pointer}table{border-collapse:collapse;width:100%;margin-top:12px;display:block;overflow-x:auto}
+td,th{border-bottom:1px solid #9aa89c55;padding:6px;text-align:left;white-space:nowrap}.row{display:flex;gap:8px;flex-wrap:wrap}.err{color:#b3261e}
+</style></head><body>
+<h1>Промокоди (адмін)</h1>
+<div id="msg" class="err"></div>
+<div id="login" hidden><div class="row"><input id="e" type="email" placeholder="email"><input id="p" type="password" placeholder="пароль"><button id="go">Увійти</button></div></div>
+<div id="app" hidden>
+<div class="row">
+<input id="code" placeholder="КОД (напр. FARM30)" autocapitalize="characters">
+<select id="tier"><option value="start">Старт</option><option value="farm" selected>Господарство</option><option value="pro">Профі</option></select>
+<input id="days" type="number" min="1" value="30" style="width:90px" title="днів доступу">
+<input id="max" type="number" min="1" placeholder="макс. використань" style="width:150px">
+<input id="exp" type="date" title="діє до">
+<input id="note" placeholder="нотатка">
+<button id="save">Зберегти</button></div>
+<table><thead><tr><th>Код</th><th>Тариф</th><th>Днів</th><th>Використано</th><th>Діє до</th><th>Активний</th><th>Нотатка</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<script src="config.js"></script>
+<script>
+const C=window.FERMER_CFG||{},$=s=>document.querySelector(s),AK='fermer-auth-v1';
+let sess=null;try{sess=JSON.parse(localStorage.getItem(AK)||'null')}catch(e){}
+const T={start:'Старт',farm:'Господарство',pro:'Профі'};
+async function api(p,body,method='POST'){
+  const r=await fetch(C.supabaseUrl.replace(/\/$/,'')+p,{method,headers:{apikey:C.supabaseAnonKey,'content-type':'application/json',authorization:'Bearer '+(sess?sess.access_token:C.supabaseAnonKey)},body:body===undefined?undefined:JSON.stringify(body)});
+  const t=await r.text(),j=t?JSON.parse(t):null;if(!r.ok)throw new Error((j&&(j.message||j.msg||j.error_description))||r.status);return j}
+const td=v=>{const c=document.createElement('td');c.textContent=v??'';return c};
+async function load(){
+  $('#msg').textContent='';
+  try{const rows=await api('/rest/v1/rpc/admin_list_promos',{});$('#login').hidden=true;$('#app').hidden=false;
+    const tb=$('#rows');tb.textContent='';
+    rows.forEach(r=>{const tr=document.createElement('tr');
+      [r.code,T[r.tier],r.days,r.uses+(r.max_uses?' / '+r.max_uses:''),r.expires_at?r.expires_at.slice(0,10):'—',r.active?'так':'ні',r.note].forEach(v=>tr.appendChild(td(v)));
+      const b=document.createElement('button');b.textContent=r.active?'Вимкнути':'Увімкнути';b.onclick=()=>save({...r,active:!r.active});const c=document.createElement('td');c.appendChild(b);tr.appendChild(c);tb.appendChild(tr)});
+  }catch(e){$('#app').hidden=true;$('#login').hidden=!!sess&&!/forbidden/.test(e.message)?false:false;$('#login').hidden=false;
+    $('#msg').textContent=/forbidden/.test(e.message)?'Цей акаунт не адміністратор.':'Потрібен вхід адміністратора.'}
+}
+async function save(r){
+  try{await api('/rest/v1/rpc/admin_save_promo',{p_code:r.code,p_tier:r.tier,p_days:+r.days,p_max_uses:r.max_uses?+r.max_uses:null,p_expires:r.expires_at||null,p_active:r.active,p_note:r.note||null});load()}
+  catch(e){$('#msg').textContent=e.message}}
+$('#save').onclick=()=>{const code=$('#code').value.trim();if(!code)return;
+  save({code,tier:$('#tier').value,days:$('#days').value,max_uses:$('#max').value,expires_at:$('#exp').value?$('#exp').value+'T23:59:59Z':null,active:true,note:$('#note').value})};
+$('#go').onclick=async()=>{try{const j=await api('/auth/v1/token?grant_type=password',{email:$('#e').value,password:$('#p').value});
+  sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at,user:{id:j.user.id,email:j.user.email}};localStorage.setItem(AK,JSON.stringify(sess));load()}catch(e){$('#msg').textContent=e.message}};
+if(!C.supabaseUrl){$('#msg').textContent='Сервер не підключено (config.js порожній).'}else load();
+</script></body></html>
