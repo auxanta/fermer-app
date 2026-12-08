@@ -39,12 +39,37 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelecto
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,10);
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-const num=v=>{const n=parseFloat(String(v??'').replace(',','.'));return isFinite(n)?n:0};
+const num=v=>{if(typeof v==='number')return isFinite(v)?v:0;let s=String(v??'').replace(/[\s\u00a0\u202f]/g,'');const c=s.lastIndexOf(','),d=s.lastIndexOf('.');s=c>d?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');const n=parseFloat(s);return isFinite(n)?n:0};
 function detect(){const n=(navigator.language||'uk').slice(0,2);return LOC[n]?n:'uk'}
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.v===1)return Object.assign({tab:'fields',cur:'EUR',operator:'',base:'osm',ctab:'costs',ttab:'spray'},d)}catch(e){}
-  return{v:1,lang:detect(),tab:'fields',cur:'EUR',operator:'',base:'osm',ctab:'costs',ttab:'spray',year:new Date().getFullYear(),fields:[],costs:[],spray:[],assets:[]}}
+const sid=v=>String(v??'').replace(/[^\w-]/g,'').slice(0,40)||uid();
+const cn=v=>(v===''||v==null)?v:num(v);
+const okDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v))?String(v):today();
+const objOf=v=>(v&&typeof v==='object'&&!Array.isArray(v))?v:{};
+const arrOf=v=>Array.isArray(v)?v.filter(x=>x&&typeof x==='object'):[];
+function defaults(){return{v:1,lang:detect(),tab:'fields',cur:'EUR',operator:'',base:'osm',ctab:'costs',ttab:'spray',year:new Date().getFullYear(),fields:[],costs:[],spray:[],assets:[],tasks:[]}}
+/* Приводить будь-які дані (з localStorage, імпорту, хмари) до безпечної форми: ідентифікатори без спецсимволів, числа — числа, дати — дати. */
+function sanitize(d){
+  const o=Object.assign(defaults(),objOf(d));o.v=1;
+  if(!LOC[o.lang])o.lang=detect();
+  o.year=Math.round(num(o.year))||new Date().getFullYear();
+  o.fields=arrOf(o.fields).map(f=>Object.assign({},f,{id:sid(f.id),name:String(f.name??''),ha:num(f.ha),soil:String(f.soil??''),
+    poly:Array.isArray(f.poly)?f.poly.filter(p=>Array.isArray(p)&&isFinite(p[0])&&isFinite(p[1])).map(p=>[+p[0],+p[1]]):[],
+    plan:objOf(f.plan),exp:objOf(f.exp),nutr:objOf(f.nutr)}));
+  o.costs=arrOf(o.costs).map(x=>Object.assign({},x,{id:sid(x.id),fid:x.fid?sid(x.fid):'',date:okDate(x.date),amount:num(x.amount),litres:num(x.litres)}));
+  o.spray=arrOf(o.spray).map(x=>{const r=Object.assign({},x,{id:sid(x.id),fid:x.fid?sid(x.fid):'',date:okDate(x.date),product:String(x.product??'')});
+    ['dose','area','water','temp','wind','phi'].forEach(k=>{if(k in r)r[k]=cn(r[k])});return r});
+  o.assets=arrOf(o.assets).map(x=>{const r=Object.assign({},x,{id:sid(x.id)});['price','year','life'].forEach(k=>{if(k in r)r[k]=cn(r[k])});return r});
+  o.tasks=arrOf(o.tasks).map(x=>Object.assign({},x,{id:sid(x.id),fid:x.fid?sid(x.fid):'',date:okDate(x.date)}));
+  return o;
+}
+function load(){
+  let raw=null;try{raw=localStorage.getItem(KEY)}catch(e){}
+  try{const d=JSON.parse(raw);if(d&&d.v===1)return sanitize(d)}catch(e){}
+  if(raw){try{localStorage.setItem(KEY+'-corrupt',raw)}catch(e){}}   // не губимо пошкоджені дані: лишаємо копію
+  return defaults();
+}
 let S=load();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast(t('saveErr'))}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){toast(t('saveErr'));return false}}
 function t(k,...a){const e=window.TR&&TR[k];let s=e?(e[LI[S.lang]]||e[0]):k;a.forEach((v,i)=>{s=s.split('{'+i+'}').join(v)});return s}
 let NF,NF1,NF2;
 function fmts(){const l=LOC[S.lang];NF=new Intl.NumberFormat(l,{maximumFractionDigits:0});NF1=new Intl.NumberFormat(l,{maximumFractionDigits:1});NF2=new Intl.NumberFormat(l,{maximumFractionDigits:2})}
@@ -75,7 +100,7 @@ let lastFert=null;
 let map=null,layerGroup=null,baseLayers={},me=null,meC=null,watchId=null,lastFix=null,draw=null;
 const LASTC='fermer-lastview';
 function destroyMap(){stopWatch();if(map){map.remove();map=null}draw=null;layerGroup=null;me=null;meC=null}
-function tileLayer(k){return k==='sat'?L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri World Imagery'}):L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'})}
+function tileLayer(k){return k==='sat'?L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,crossOrigin:true,attribution:'Esri World Imagery'}):L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:true,attribution:'© OpenStreetMap'})}
 function mountMap(){
   const el=$('#map');if(!el)return;
   if(!window.L){el.innerHTML='<div class="alert b">Map library not loaded</div>';return}
@@ -124,7 +149,7 @@ function render(){
   fmts();document.documentElement.lang=S.lang;$('#title').textContent=t('app');document.title=t('app');
   const ys=[];for(let y=new Date().getFullYear()-2;y<=new Date().getFullYear()+4;y++)ys.push(y);if(!ys.includes(S.year))ys.push(S.year);
   $('#year').innerHTML=ys.sort().map(y=>opt(y,y,S.year)).join('');
-  $('#tabs').innerHTML=TABS.map(([k,i])=>`<button class="${S.tab===k?'on':''}" data-act="tab" data-k="${k}"><span>${i}</span>${esc(t('tab_'+k))}</button>`).join('');
+  $('#tabs').innerHTML=TABS.map(([k,i])=>`<button class="${S.tab===k?'on':''}" data-act="tab" data-k="${esc(k)}"><span>${i}</span>${esc(t('tab_'+k))}</button>`).join('');
   const v=$('#view');
   const had=!!map;if(S.tab!=='fields'&&map)destroyMap();
   if(S.tab==='fields'){if(had&&!draw){const c=map.getCenter(),z=map.getZoom();destroyMap();v.innerHTML=vFields();mountMap();map.setView(c,z);drawFields(false)}else if(!had){v.innerHTML=vFields();mountMap()}else{updFieldList()}}
@@ -139,7 +164,7 @@ function fieldList(){
   if(!S.fields.length)return `<div class="card mut">${esc(t('noFields'))}</div>`;
   const tot=S.fields.reduce((s,f)=>s+(f.ha||0),0);
   return `<div class="mut">${esc(t('totalArea'))}: <b>${NF1.format(tot)} ${esc(t('ha'))}</b></div>`+S.fields.map(f=>{const c=planOf(f,S.year);
-    return `<div class="card" data-act="field-open" data-id="${f.id}"><div class="row sb"><b>${esc(f.name)}</b><span class="badge">${NF1.format(f.ha||0)} ${esc(t('ha'))}</span></div><div class="mut">${c?`<i class="sw" style="background:${CROPS[c].c}"></i>${esc(cname(c))} (${S.year})`:esc(t('noCrop',S.year))}${f.poly&&f.poly.length>=3?' · 🗺️':''}</div></div>`}).join('')}
+    return `<div class="card" data-act="field-open" data-id="${esc(f.id)}"><div class="row sb"><b>${esc(f.name)}</b><span class="badge">${NF1.format(f.ha||0)} ${esc(t('ha'))}</span></div><div class="mut">${c?`<i class="sw" style="background:${CROPS[c].c}"></i>${esc(cname(c))} (${S.year})`:esc(t('noCrop',S.year))}${f.poly&&f.poly.length>=3?' · 🗺️':''}</div></div>`}).join('')}
 function updFieldList(){const e=$('#flist');if(e)e.innerHTML=fieldList();drawFields(false)}
 
 function fieldForm(f){
@@ -149,7 +174,7 @@ function fieldForm(f){
   <label>${esc(t('area'))} (${esc(t('ha'))})${f.poly&&f.poly.length>=3?' — '+esc(t('autoArea')):''}</label><input name="ha" inputmode="decimal" value="${f.ha?esc(f.ha):''}">
   <label>${esc(t('notes'))}</label><input name="soil" value="${esc(f.soil||'')}">
   <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button><button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div>
-  <div class="row" style="margin-top:10px"><button class="btn sec grow" type="button" data-act="field-draw" data-id="${f.id||''}">🗺️ ${esc(f.poly&&f.poly.length>=3?t('redraw'):t('drawBorder'))}</button></div>
+  <div class="row" style="margin-top:10px"><button class="btn sec grow" type="button" data-act="field-draw" data-id="${esc(f.id||'')}">🗺️ ${esc(f.poly&&f.poly.length>=3?t('redraw'):t('drawBorder'))}</button></div>
   </form>`,fd=>{
     const name=fd.get('name').trim();if(!name)return;let rec=f.id?field(f.id):{id:uid(),plan:{},exp:{},poly:[]};
     rec.name=name;rec.soil=fd.get('soil');const ha=num(fd.get('ha'));rec.ha=rec.poly&&rec.poly.length>=3?areaHa(rec.poly):ha;if(rec.poly&&rec.poly.length>=3&&ha&&!f.id)rec.ha=ha;
@@ -160,8 +185,8 @@ function fieldSheet(id){
   const sp=S.spray.filter(x=>x.fid===id&&yrOf(x.date)===y).length;
   sheet(`<h2>${esc(f.name)}</h2><div class="kpi"><div><b>${NF1.format(f.ha||0)} ${esc(t('ha'))}</b><span>${esc(t('area'))}</span></div><div><b>${c?esc(cname(c)):'—'}</b><span>${y}</span></div><div><b>${money(cs)}</b><span>${esc(t('costs'))} ${y}</span></div><div><b>${sp}</b><span>${esc(t('sprays'))} ${y}</span></div></div>
   ${f.soil?`<div class="mut">${esc(f.soil)}</div>`:''}
-  <div class="row" style="margin-top:10px"><button class="btn grow" data-act="cost-new" data-id="${id}">＋ ${esc(t('addCost'))}</button><button class="btn grow" data-act="spray-new" data-id="${id}">＋ ${esc(t('addSpray'))}</button></div>
-  <div class="row" style="margin-top:8px"><button class="btn sec grow" data-act="field-edit" data-id="${id}">✎ ${esc(t('edit'))}</button>${f.poly&&f.poly.length>=3?`<button class="btn sec grow" data-act="field-zoom" data-id="${id}">⌖ ${esc(t('zoom'))}</button>`:''}<button class="btn bad" data-act="field-del" data-id="${id}">🗑</button></div>`);
+  <div class="row" style="margin-top:10px"><button class="btn grow" data-act="cost-new" data-id="${esc(id)}">＋ ${esc(t('addCost'))}</button><button class="btn grow" data-act="spray-new" data-id="${esc(id)}">＋ ${esc(t('addSpray'))}</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn sec grow" data-act="field-edit" data-id="${esc(id)}">✎ ${esc(t('edit'))}</button>${f.poly&&f.poly.length>=3?`<button class="btn sec grow" data-act="field-zoom" data-id="${esc(id)}">⌖ ${esc(t('zoom'))}</button>`:''}<button class="btn bad" data-act="field-del" data-id="${esc(id)}">🗑</button></div>`);
 }
 
 /* rotation */
@@ -180,7 +205,7 @@ function vPlan(){
   let h=`<h2>${esc(t('rotation'))}</h2><div class="mut">${esc(t('rotHint'))}</div>`;
   h+=S.fields.map(f=>{const ws=rotationWarns(f);
     return `<div class="card"><div class="row sb"><b>${esc(f.name)}</b><span class="mut">${NF1.format(f.ha||0)} ${esc(t('ha'))}</span></div>
-    <div class="g2" style="margin-top:6px">${ys.map(y=>`<div><label>${y}${y===Y?' ●':''}</label><select data-bind="plan" data-id="${f.id}" data-y="${y}">${cropOpts(planOf(f,y),true)}</select></div>`).join('')}</div>
+    <div class="g2" style="margin-top:6px">${ys.map(y=>`<div><label>${y}${y===Y?' ●':''}</label><select data-bind="plan" data-id="${esc(f.id)}" data-y="${esc(y)}">${cropOpts(planOf(f,y),true)}</select></div>`).join('')}</div>
     ${ws.map(([k,m])=>`<div class="alert ${k==='i'?'i':''}">${k==='w'?'⚠ ':'ℹ '}${esc(m)}</div>`).join('')}</div>`}).join('');
   // area by crop
   const by={};S.fields.forEach(f=>{const c=planOf(f,Y);if(c)by[c]=(by[c]||0)+(f.ha||0)});const tot=Object.values(by).reduce((a,b)=>a+b,0);
@@ -202,21 +227,21 @@ function vCostList(){
   <div class="kpi"><div><b>${money(tot)}</b><span>${esc(t('totalCosts'))}</span></div><div><b>${money(rev)}</b><span>${esc(t('plannedRev'))}</span></div><div><b>${money(rev-tot)}</b><span>${esc(t('margin'))}</span></div><div><b>${ha?money(tot/ha):'—'}</b><span>${esc(t('costPerHa'))}</span></div></div>`;
   if(tot)h+=`<div class="card">${CATS.filter(c=>byc[c]).map(c=>`<div class="row sb"><span>${esc(t('cat_'+c))}</span><b>${money(byc[c])}</b></div><div class="bar"><i style="width:${byc[c]/tot*100}%"></i></div>`).join('')}</div>`;
   if(rows.length){h+=`<h3>${esc(t('perField'))}</h3>`+rows.map(r=>`<div class="card"><div class="row sb"><b>${esc(r.f.name)}</b><span class="mut">${r.c?esc(cname(r.c)):esc(t('noCrop',Y))} · ${NF1.format(r.f.ha||0)} ${esc(t('ha'))}</span></div>
-    <div class="g2"><div><label>${esc(t('yield'))} (t/${esc(t('ha'))})</label><input inputmode="decimal" data-bind="exp" data-id="${r.f.id}" data-k="y" value="${r.e.y}"></div><div><label>${esc(t('price'))} (${CUR[S.cur]}/t)</label><input inputmode="decimal" data-bind="exp" data-id="${r.f.id}" data-k="p" value="${r.e.p}"></div></div>
+    <div class="g2"><div><label>${esc(t('yield'))} (t/${esc(t('ha'))})</label><input inputmode="decimal" data-bind="exp" data-id="${esc(r.f.id)}" data-k="y" value="${esc(r.e.y)}"></div><div><label>${esc(t('price'))} (${CUR[S.cur]}/t)</label><input inputmode="decimal" data-bind="exp" data-id="${esc(r.f.id)}" data-k="p" value="${esc(r.e.p)}"></div></div>
     <div class="row sb" style="margin-top:6px"><span class="mut">${esc(t('costs'))}: ${money(r.cost)} (${r.f.ha?money(r.cost/r.f.ha):'—'}/${esc(t('ha'))})</span><b style="color:${r.r-r.cost>=0?'var(--ok)':'var(--bad)'}">${money(r.r-r.cost)}</b></div></div>`).join('');
     if(gen)h+=`<div class="mut">${esc(t('general'))}: ${money(gen)}</div>`}
-  h+=`<h3>${esc(t('entries'))}</h3>`+(cs.length?cs.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<div class="card" data-act="cost-edit" data-id="${x.id}"><div class="row sb"><b>${esc(x.op?t('op_'+x.op):t('cat_'+x.cat))}</b><b>${money(x.amount)}</b></div><div class="mut">${dfmt(x.date)} · ${esc(fname(x.fid))} · ${esc(t('cat_'+x.cat))}${x.litres?' · '+NF1.format(x.litres)+' l':''}${x.note?' · '+esc(x.note):''}</div></div>`).join(''):`<div class="mut">${esc(t('noEntries'))}</div>`);
+  h+=`<h3>${esc(t('entries'))}</h3>`+(cs.length?cs.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(x=>`<div class="card" data-act="cost-edit" data-id="${esc(x.id)}"><div class="row sb"><b>${esc(x.op?t('op_'+x.op):t('cat_'+x.cat))}</b><b>${money(x.amount)}</b></div><div class="mut">${dfmt(x.date)} · ${esc(fname(x.fid))} · ${esc(t('cat_'+x.cat))}${x.litres?' · '+NF1.format(x.litres)+' l':''}${x.note?' · '+esc(x.note):''}</div></div>`).join(''):`<div class="mut">${esc(t('noEntries'))}</div>`);
   return h;
 }
 function costForm(fid,id){
   const x=id?S.costs.find(c=>c.id===id):{id:'',fid:fid||'',date:today(),op:'',cat:'own',amount:'',litres:'',note:''};
   sheet(`<h2>${esc(id?t('edit'):t('addCost'))}</h2><form id="cf">
-  <div class="g2"><div><label>${esc(t('date'))}</label><input type="date" name="date" value="${x.date}" required></div><div><label>${esc(t('field'))}</label><select name="fid">${fieldOpts(x.fid,true)}</select></div></div>
+  <div class="g2"><div><label>${esc(t('date'))}</label><input type="date" name="date" value="${esc(x.date)}" required></div><div><label>${esc(t('field'))}</label><select name="fid">${fieldOpts(x.fid,true)}</select></div></div>
   <label>${esc(t('operation'))}</label><select name="op" id="cop">${opt('','—',x.op)}${Object.keys(OPS).map(k=>opt(k,t('op_'+k),x.op)).join('')}</select>
   <label>${esc(t('category'))}</label><select name="cat" id="ccat">${CATS.map(c=>opt(c,t('cat_'+c),x.cat)).join('')}</select>
-  <div class="g2"><div><label>${esc(t('amount'))} (${CUR[S.cur]})</label><input name="amount" inputmode="decimal" value="${x.amount}" required></div><div><label>${esc(t('litres'))}</label><input name="litres" inputmode="decimal" value="${x.litres||''}"></div></div>
+  <div class="g2"><div><label>${esc(t('amount'))} (${CUR[S.cur]})</label><input name="amount" inputmode="decimal" value="${esc(x.amount)}" required></div><div><label>${esc(t('litres'))}</label><input name="litres" inputmode="decimal" value="${esc(x.litres||'')}"></div></div>
   <label>${esc(t('notes'))}</label><input name="note" value="${esc(x.note||'')}">
-  <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button>${id?`<button class="btn bad" type="button" data-act="cost-del" data-id="${id}">🗑</button>`:''}<button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
+  <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button>${id?`<button class="btn bad" type="button" data-act="cost-del" data-id="${esc(id)}">🗑</button>`:''}<button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
     const r={id:x.id||uid(),fid:fd.get('fid'),date:fd.get('date'),op:fd.get('op'),cat:fd.get('cat'),amount:num(fd.get('amount')),litres:num(fd.get('litres')),note:fd.get('note')};
     if(x.id){Object.assign(S.costs.find(c=>c.id===x.id),r)}else S.costs.push(r);save();closeSheet();render()});
 }
@@ -230,14 +255,14 @@ function vAssets(){
     <div class="kpi"><div><b>${money(a.price)}</b><span>${esc(t('purchase'))}</span></div><div><b>${money(rep)}</b><span>${esc(t('repairs'))} (${money(repY)} / ${Y})</span></div><div><b>${money(up)}</b><span>${esc(t('upgrades'))}</span></div><div><b>${money(dep)}</b><span>${esc(t('deprYear'))}</span></div></div>
     <div class="mut">${esc(t('totalOwn'))}: <b>${money(a.price+rep+up)}</b></div>
     ${ev.slice().sort((p,q)=>q.date.localeCompare(p.date)).map(e=>`<div class="row sb mut"><span>${dfmt(e.date)} · ${esc(t(e.type==='repair'?'repair':'upgrade'))}${e.desc?' · '+esc(e.desc):''}</span><span>${money(e.amount)}</span></div>`).join('')}
-    <div class="row" style="margin-top:8px"><button class="btn sm sec grow" data-act="asset-ev" data-id="${a.id}">＋ ${esc(t('repairUpgrade'))}</button><button class="btn sm sec" data-act="asset-edit" data-id="${a.id}">✎</button><button class="btn sm bad" data-act="asset-del" data-id="${a.id}">🗑</button></div></div>`}).join('');
+    <div class="row" style="margin-top:8px"><button class="btn sm sec grow" data-act="asset-ev" data-id="${esc(a.id)}">＋ ${esc(t('repairUpgrade'))}</button><button class="btn sm sec" data-act="asset-edit" data-id="${esc(a.id)}">✎</button><button class="btn sm bad" data-act="asset-del" data-id="${esc(a.id)}">🗑</button></div></div>`}).join('');
   return h;
 }
 function assetForm(id){
   const a=id?S.assets.find(x=>x.id===id):{name:'',price:'',year:new Date().getFullYear(),life:10};
   sheet(`<h2>${esc(id?t('edit'):t('addAsset'))}</h2><form>
   <label>${esc(t('name'))}</label><input name="name" required value="${esc(a.name)}">
-  <div class="g3"><div><label>${esc(t('purchase'))} (${CUR[S.cur]})</label><input name="price" inputmode="decimal" value="${a.price}"></div><div><label>${esc(t('year'))}</label><input name="year" inputmode="numeric" value="${a.year||''}"></div><div><label>${esc(t('life'))}</label><input name="life" inputmode="numeric" value="${a.life||''}"></div></div>
+  <div class="g3"><div><label>${esc(t('purchase'))} (${CUR[S.cur]})</label><input name="price" inputmode="decimal" value="${esc(a.price)}"></div><div><label>${esc(t('year'))}</label><input name="year" inputmode="numeric" value="${esc(a.year||'')}"></div><div><label>${esc(t('life'))}</label><input name="life" inputmode="numeric" value="${esc(a.life||'')}"></div></div>
   <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button><button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
     const r={name:fd.get('name').trim(),price:num(fd.get('price')),year:num(fd.get('year')),life:num(fd.get('life'))};
     if(id)Object.assign(a,r);else S.assets.push(Object.assign({id:uid(),events:[]},r));save();closeSheet();render()});
@@ -245,7 +270,7 @@ function assetForm(id){
 function assetEvForm(id){
   const a=S.assets.find(x=>x.id===id);
   sheet(`<h2>${esc(a.name)}</h2><form>
-  <div class="g2"><div><label>${esc(t('date'))}</label><input type="date" name="date" value="${today()}" required></div><div><label>${esc(t('type'))}</label><select name="type">${opt('repair',t('repair'))}${opt('upgrade',t('upgrade'))}</select></div></div>
+  <div class="g2"><div><label>${esc(t('date'))}</label><input type="date" name="date" value="${esc(today())}" required></div><div><label>${esc(t('type'))}</label><select name="type">${opt('repair',t('repair'))}${opt('upgrade',t('upgrade'))}</select></div></div>
   <label>${esc(t('amount'))} (${CUR[S.cur]})</label><input name="amount" inputmode="decimal" required>
   <label>${esc(t('notes'))}</label><input name="desc">
   <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button><button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
@@ -255,7 +280,7 @@ function assetEvForm(id){
 /* tools */
 function vTools(){
   const tabs=['spray','nozzle','fert','sow'];
-  let h=`<div class="seg">${tabs.map(k=>`<button class="${S.ttab===k?'on':''}" data-act="ttab" data-k="${k}">${esc(t('calc_'+k))}</button>`).join('')}</div>`;
+  let h=`<div class="seg">${tabs.map(k=>`<button class="${S.ttab===k?'on':''}" data-act="ttab" data-k="${esc(k)}">${esc(t('calc_'+k))}</button>`).join('')}</div>`;
   if(S.ttab==='spray')h+=`<div class="card"><div class="g2">
     <div><label>${esc(t('area'))} (${esc(t('ha'))})</label><input id="s-a" inputmode="decimal" value="10"></div>
     <div><label>${esc(t('tank'))} (l)</label><input id="s-t" inputmode="decimal" value="1000"></div>
@@ -346,25 +371,25 @@ function vJournal(){
   <div class="row" style="margin:8px 0"><button class="btn sm sec" data-act="spray-export">⤓ CSV</button></div>`;
   if(!L.length)return h+`<div class="card mut">${esc(t('noEntries'))}</div>`;
   return h+L.map(x=>{const ph=phiDate(x.date,x.phi),late=ph&&ph>today();
-    return `<div class="card" data-act="spray-edit" data-id="${x.id}"><div class="row sb"><b>${esc(x.product)}</b><span class="badge">${dfmt(x.date)}</span></div>
+    return `<div class="card" data-act="spray-edit" data-id="${esc(x.id)}"><div class="row sb"><b>${esc(x.product)}</b><span class="badge">${dfmt(x.date)}</span></div>
     <div class="mut">${[esc(fname(x.fid)),x.crop?esc(cname(x.crop)):'',NF2.format(x.dose)+' '+esc(x.unit),NF1.format(x.area)+' '+esc(t('ha')),x.ai?esc(x.ai):''].filter(Boolean).join(' · ')}</div>
     ${x.target?`<div class="mut">${esc(t('target'))}: ${esc(x.target)}</div>`:''}${ph?`<div class="badge ${late?'w':''}" style="margin-top:4px">${esc(t('harvestFrom'))}: ${dfmt(ph)}</div>`:''}</div>`}).join('');
 }
 function sprayForm(fid,id){
   const f0=field(fid);const x=id?S.spray.find(s=>s.id===id):{fid:fid||'',date:today(),crop:f0?planOf(f0,S.year):'',bbch:'',product:'',reg:'',ai:'',dose:'',unit:'l/ha',area:f0?f0.ha:'',water:'',target:'',temp:'',wind:'',operator:S.operator,equip:'',phi:'',note:''};
   sheet(`<h2>${esc(id?t('edit'):t('addSpray'))}</h2><form id="sf">
-  <div class="g2"><div><label>${esc(t('date'))} *</label><input type="date" name="date" value="${x.date}" required></div><div><label>${esc(t('field'))} *</label><select name="fid" id="sf-f" required>${fieldOpts(x.fid)}</select></div>
+  <div class="g2"><div><label>${esc(t('date'))} *</label><input type="date" name="date" value="${esc(x.date)}" required></div><div><label>${esc(t('field'))} *</label><select name="fid" id="sf-f" required>${fieldOpts(x.fid)}</select></div>
   <div><label>${esc(t('crop'))} *</label><select name="crop" id="sf-c">${cropOpts(x.crop,true)}</select></div><div><label>BBCH</label><input name="bbch" inputmode="numeric" value="${esc(x.bbch)}"></div></div>
   <label>${esc(t('product'))} *</label><input name="product" required value="${esc(x.product)}">
   <div class="g2"><div><label>${esc(t('activeSub'))}</label><input name="ai" value="${esc(x.ai)}"></div><div><label>${esc(t('regNo'))}</label><input name="reg" value="${esc(x.reg)}"></div>
-  <div><label>${esc(t('dose'))} *</label><input name="dose" inputmode="decimal" required value="${x.dose}"></div><div><label>${esc(t('unit'))}</label><select name="unit">${['l/ha','kg/ha','g/ha','ml/ha'].map(u=>opt(u,u,x.unit)).join('')}</select></div>
-  <div><label>${esc(t('areaTreated'))} (${esc(t('ha'))}) *</label><input name="area" id="sf-a" inputmode="decimal" required value="${x.area}"></div><div><label>${esc(t('water'))} (l/${esc(t('ha'))})</label><input name="water" inputmode="decimal" value="${x.water}"></div></div>
+  <div><label>${esc(t('dose'))} *</label><input name="dose" inputmode="decimal" required value="${esc(x.dose)}"></div><div><label>${esc(t('unit'))}</label><select name="unit">${['l/ha','kg/ha','g/ha','ml/ha'].map(u=>opt(u,u,x.unit)).join('')}</select></div>
+  <div><label>${esc(t('areaTreated'))} (${esc(t('ha'))}) *</label><input name="area" id="sf-a" inputmode="decimal" required value="${esc(x.area)}"></div><div><label>${esc(t('water'))} (l/${esc(t('ha'))})</label><input name="water" inputmode="decimal" value="${esc(x.water)}"></div></div>
   <label>${esc(t('target'))}</label><input name="target" value="${esc(x.target)}">
-  <div class="g3"><div><label>°C</label><input name="temp" inputmode="decimal" value="${x.temp}"></div><div><label>${esc(t('wind'))} (m/s)</label><input name="wind" inputmode="decimal" value="${x.wind}"></div><div><label>${esc(t('phi'))}</label><input name="phi" inputmode="numeric" value="${x.phi}"></div></div>
+  <div class="g3"><div><label>°C</label><input name="temp" inputmode="decimal" value="${esc(x.temp)}"></div><div><label>${esc(t('wind'))} (m/s)</label><input name="wind" inputmode="decimal" value="${esc(x.wind)}"></div><div><label>${esc(t('phi'))}</label><input name="phi" inputmode="numeric" value="${esc(x.phi)}"></div></div>
   <div class="g2"><div><label>${esc(t('operator'))} *</label><input name="operator" required value="${esc(x.operator)}"></div><div><label>${esc(t('equipment'))}</label><input name="equip" value="${esc(x.equip)}"></div></div>
   <label>${esc(t('notes'))}</label><input name="note" value="${esc(x.note||'')}">
   <div id="sf-warn"></div>
-  <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button>${id?`<button class="btn bad" type="button" data-act="spray-del" data-id="${id}">🗑</button>`:''}<button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
+  <div class="row" style="margin-top:12px"><button class="btn grow" type="submit">${esc(t('save'))}</button>${id?`<button class="btn bad" type="button" data-act="spray-del" data-id="${esc(id)}">🗑</button>`:''}<button class="btn sec" type="button" data-act="close">${esc(t('cancel'))}</button></div></form>`,fd=>{
     const r={fid:fd.get('fid'),date:fd.get('date'),crop:fd.get('crop'),bbch:fd.get('bbch'),product:fd.get('product').trim(),ai:fd.get('ai'),reg:fd.get('reg'),dose:num(fd.get('dose')),unit:fd.get('unit'),area:num(fd.get('area')),water:fd.get('water'),target:fd.get('target'),temp:fd.get('temp'),wind:fd.get('wind'),phi:num(fd.get('phi')),operator:fd.get('operator').trim(),equip:fd.get('equip'),note:fd.get('note')};
     if(r.operator)S.operator=r.operator;if(id)Object.assign(x,r);else S.spray.push(Object.assign({id:uid()},r));save();closeSheet();render()});
   sprayWarn();
@@ -438,7 +463,7 @@ const ACT={
   'exp-copy':()=>{const e=$('#exp');e.select();try{navigator.clipboard.writeText(e.value).then(()=>toast(t('copied')),()=>document.execCommand('copy'))}catch(x){document.execCommand('copy')}},
   backup:()=>exportSheet('fermer-backup.json',JSON.stringify(S,null,1),'application/json'),
   restore:restoreSheet,
-  'imp-do':()=>{try{const d=JSON.parse($('#imp').value);if(!d||d.v!==1||!Array.isArray(d.fields))throw 0;S=Object.assign(load(),d);save();closeSheet();destroyMap();render();toast(t('saved'))}catch(e){toast(t('badJson'))}},
+  'imp-do':()=>{try{const d=JSON.parse($('#imp').value);if(!d||d.v!==1||!Array.isArray(d.fields))throw 0;S=sanitize(d);fixPlans();save();closeSheet();destroyMap();render();toast(t('saved'))}catch(e){toast(t('badJson'))}},
   wipe:el=>{if(el.dataset.sure){try{localStorage.removeItem(KEY)}catch(e){}S=load();closeSheet();destroyMap();render()}else{el.dataset.sure=1;el.textContent=t('sure')}}
 };
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el)return;const f=ACT[el.dataset.act];if(f){if(el.dataset.act==='field-open'&&e.target.closest('button'))return;f(el,e)}});
@@ -446,7 +471,7 @@ document.addEventListener('submit',e=>{if(e.target.closest('#sheet')){e.preventD
 document.addEventListener('change',e=>{const el=e.target;
   if(el.id==='year'){S.year=+el.value;save();render();return}
   if(el.dataset.bind==='plan'){const f=field(el.dataset.id);(f.plan=f.plan||{})[el.dataset.y]=el.value;save();render();return}
-  if(el.dataset.bind==='exp'){const f=field(el.dataset.id);((f.exp=f.exp||{})[S.year]=f.exp[S.year]||{})[el.dataset.k]=num(el.value);save();render();return}
+  if(el.dataset.bind==='exp'){const f=field(el.dataset.id);((f.exp=f.exp||{})[S.year]=f.exp[S.year]||{})[el.dataset.k]=num(el.value);save();const nx=document.activeElement,kk=nx&&nx!==el&&nx.dataset&&nx.dataset.bind==='exp'?[nx.dataset.id,nx.dataset.k]:null;render();if(kk){const n=document.querySelector('[data-bind="exp"][data-id="'+kk[0]+'"][data-k="'+kk[1]+'"]');if(n)n.focus()}return}
   if(el.id==='set-l'){S.lang=el.value;save();settingsSheet();render();return}
   if(el.id==='set-c'){S.cur=el.value;save();render();return}
   if(el.id==='set-o'){S.operator=el.value;save();return}
@@ -460,8 +485,12 @@ document.addEventListener('change',e=>{const el=e.target;
 document.addEventListener('input',e=>{const el=e.target;if(/^f-a[npk]$/.test(el.id))el.dataset.touched=1;if(S.tab==='tools'&&el.closest('#view'))toolsCalc();if(el.closest('#sf'))sprayWarn()});
 
 /* ---------- boot ---------- */
+function fixPlans(){S.fields.forEach(f=>{Object.keys(f.plan).forEach(y=>{if(f.plan[y]&&!CROPS[f.plan[y]])delete f.plan[y]})})}
+fixPlans();
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){S=load();fixPlans();destroyMap();render()}});
 render();
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register('sw.js').catch(()=>{})}
-window.__F={S:()=>S,save,t,esc,uid,num,today,toast,sheet,closeSheet,opt,fieldOpts,cropOpts,render,ACT,field,fname,cname,planOf,expOf,yrOf,dfmt,phiDate,rotationWarns,CROPS,CATS,OPS,SOW,ZONES,MICRO,CUR:()=>CUR[S.cur],LOC:()=>LOC[S.lang]};
+window.__F={S:()=>S,sanitize,fixPlans,save,t,esc,uid,num,today,toast,sheet,closeSheet,opt,fieldOpts,cropOpts,render,ACT,field,fname,cname,planOf,expOf,yrOf,dfmt,phiDate,rotationWarns,CROPS,CATS,OPS,SOW,ZONES,MICRO,CUR:()=>CUR[S.cur],LOC:()=>LOC[S.lang]};
 window.__fermer={get S(){return S},render};
 })();

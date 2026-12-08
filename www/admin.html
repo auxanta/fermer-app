@@ -23,8 +23,8 @@ td,th{border-bottom:1px solid #9aa89c55;padding:6px;text-align:left;white-space:
 </div>
 <script src="config.js"></script>
 <script>
-const C=window.FERMER_CFG||{},$=s=>document.querySelector(s),AK='fermer-auth-v1';
-let sess=null;try{sess=JSON.parse(localStorage.getItem(AK)||'null')}catch(e){}
+const C=window.FERMER_CFG||{},$=s=>document.querySelector(s),AK='fermer-admin-v1';
+let sess=null;try{sess=JSON.parse(sessionStorage.getItem(AK)||'null')}catch(e){}
 const T={start:'Старт',farm:'Господарство',pro:'Профі'};
 async function api(p,body,method='POST'){
   const r=await fetch(C.supabaseUrl.replace(/\/$/,'')+p,{method,headers:{apikey:C.supabaseAnonKey,'content-type':'application/json',authorization:'Bearer '+(sess?sess.access_token:C.supabaseAnonKey)},body:body===undefined?undefined:JSON.stringify(body)});
@@ -46,6 +46,6 @@ async function save(r){
 $('#save').onclick=()=>{const code=$('#code').value.trim();if(!code)return;
   save({code,tier:$('#tier').value,days:$('#days').value,max_uses:$('#max').value,expires_at:$('#exp').value?$('#exp').value+'T23:59:59Z':null,active:true,note:$('#note').value})};
 $('#go').onclick=async()=>{try{const j=await api('/auth/v1/token?grant_type=password',{email:$('#e').value,password:$('#p').value});
-  sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at,user:{id:j.user.id,email:j.user.email}};localStorage.setItem(AK,JSON.stringify(sess));load()}catch(e){$('#msg').textContent=e.message}};
+  sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at,user:{id:j.user.id,email:j.user.email}};sessionStorage.setItem(AK,JSON.stringify(sess));load()}catch(e){$('#msg').textContent=e.message}};
 if(!C.supabaseUrl){$('#msg').textContent='Сервер не підключено (config.js порожній).'}else load();
 </script></body></html>

@@ -7,15 +7,24 @@ export const env = (k: string, required = true): string => {
 };
 
 export const cors = (req: Request) => {
-  const allowed = (env('ALLOWED_ORIGINS', false) || '*').split(',').map((s) => s.trim());
+  // За замовчуванням — лише origin застосунку (APP_URL) та Capacitor; додаткові через ALLOWED_ORIGINS.
+  let appOrigin = '';
+  try { appOrigin = new URL(env('APP_URL', false)).origin; } catch { /* порожньо */ }
+  const allowed = [appOrigin, 'https://localhost', 'capacitor://localhost', ...(env('ALLOWED_ORIGINS', false) || '').split(',')].map((s) => s.trim()).filter(Boolean);
   const o = req.headers.get('origin') || '';
-  const origin = allowed.includes('*') ? '*' : allowed.includes(o) ? o : allowed[0];
+  const origin = allowed.includes(o) ? o : allowed[0] || 'null';
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-headers': 'authorization, content-type, apikey, x-client-info',
     'access-control-allow-methods': 'POST, OPTIONS',
     vary: 'origin',
   };
+};
+
+/** Клієнту — лише короткий код; деталі лише в логах сервера. */
+export const fail = (req: Request, e: unknown, status = 500) => {
+  console.error(e);
+  return json(req, { error: 'server_error' }, status);
 };
 
 export const json = (req: Request, body: unknown, status = 200) =>
@@ -50,10 +59,10 @@ export async function db(path: string, init: RequestInit = {}) {
   return t ? JSON.parse(t) : null;
 }
 
-export async function stripe(path: string, body?: string, method = body ? 'POST' : 'GET') {
+export async function stripe(path: string, body?: string, method = body ? 'POST' : 'GET', idem?: string) {
   const r = await fetch(`https://api.stripe.com/v1/${path}`, {
     method,
-    headers: { authorization: `Bearer ${env('STRIPE_SECRET_KEY')}`, 'content-type': 'application/x-www-form-urlencoded' },
+    headers: { authorization: `Bearer ${env('STRIPE_SECRET_KEY')}`, 'content-type': 'application/x-www-form-urlencoded', ...(idem ? { 'idempotency-key': idem } : {}) },
     body,
   });
   const j = await r.json();

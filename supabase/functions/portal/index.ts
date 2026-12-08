@@ -1,4 +1,4 @@
-import { authUser, cors, db, env, json, stripe } from '../_shared/env.ts';
+import { authUser, cors, db, env, fail, json, stripe } from '../_shared/env.ts';
 import { form } from '../_shared/stripe.ts';
 
 Deno.serve(async (req: Request) => {
@@ -11,7 +11,6 @@ Deno.serve(async (req: Request) => {
     const s = await stripe('billing_portal/sessions', form({ customer: p.stripe_customer, return_url: env('APP_URL') }));
     return json(req, { url: s.url });
   } catch (e) {
-    console.error(e);
-    return json(req, { error: String((e as Error).message || e) }, 500);
+    return fail(req, e);
   }
 });

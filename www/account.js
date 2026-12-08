@@ -30,27 +30,36 @@ function setSession(j){
   sess={access_token:j.access_token,refresh_token:j.refresh_token,expires_at:j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600),user:j.user?{id:j.user.id,email:j.user.email}:(sess&&sess.user)};
   wr(AK,sess);return true;
 }
-async function refresh(){
-  if(!sess||!sess.refresh_token)return;
-  try{setSession(await api('/auth/v1/token?grant_type=refresh_token',{auth:false,body:{refresh_token:sess.refresh_token}}))}
-  catch(e){if(e.status===400||e.status===401){sess=null;wr(AK,null)}}
+let rp=null;
+function refresh(){
+  if(rp)return rp;
+  rp=(async()=>{
+    if(!sess||!sess.refresh_token)return;
+    try{setSession(await api('/auth/v1/token?grant_type=refresh_token',{auth:false,body:{refresh_token:sess.refresh_token}}))}
+    catch(e){if(e.status===400||e.status===401){sess=null;wr(AK,null)}}
+  })().finally(()=>{rp=null});
+  return rp;
 }
 const msg=e=>{
   const c=String(e&&e.code||e);
   if(c==='network')return t('acc_err_net');
   if(/invalid_credentials|Invalid login|invalid_grant/i.test(c))return t('acc_err_creds');
-  const m={promo_invalid:'acc_promo_invalid',promo_expired:'acc_promo_expired',promo_exhausted:'acc_promo_exhausted',promo_used:'acc_promo_used'}[c];
-  return m?t(m):(/weak_password|at least/i.test(c)?t('acc_pass_hint'):t('acc_err_generic')+' ('+c.slice(0,80)+')');
+  const m={promo_invalid:'acc_promo_invalid',rate_limited:'acc_rate_limited',already_subscribed:'acc_already'}[c];
+  return m?t(m):(/weak_password|at least/i.test(c)?t('acc_pass_hint'):t('acc_err_generic'));
 };
 
 /* ---------- entitlement ---------- */
-function cachedOk(){return !!(ent&&ent.active&&ent.until&&new Date(ent.until)>new Date()&&Date.now()-(ent.checked||0)<GRACE)}
+function cachedOk(){return !!(active()&&Date.now()-(ent.checked||0)<GRACE)}
 async function refreshEnt(){
   if(!sess)return null;
   try{const e=await api('/rest/v1/rpc/my_entitlement',{body:{}});ent=Object.assign({},e,{checked:Date.now()});wr(EK,ent);return ent}
-  catch(e){if(e.status===401){sess=null;wr(AK,null)}return e.code==='network'?undefined:null}
+  catch(e){
+    if(e.code==='network')return undefined;                 // немає зв'язку: діє кеш (з перевіркою until і GRACE)
+    if(e.status===401){sess=null;wr(AK,null)}
+    ent=null;wr(EK,null);return null                          // помилка сервера: кешу не вірити
+  }
 }
-const active=()=>!!(ON&&ent&&ent.active);
+const active=()=>!!(ON&&ent&&ent.active&&ent.until&&new Date(ent.until)>new Date());
 
 /* ---------- UI ---------- */
 function gateEl(){let g=$('#gate');if(!g){g=document.createElement('div');g.id='gate';g.hidden=true;document.body.appendChild(g)}return g}
@@ -86,11 +95,12 @@ function paywallHtml(closable){
 let closable=false;
 function renderGate(){
   const g=gateEl();let html='';
+  const keepE=$('#acc-e')?$('#acc-e').value:'',keepC=$('#acc-code')?$('#acc-code').value:'';
   if(!ON){html=''}
   else if(!sess)html=authHtml();
   else if(!ent)html=`<div class="g-box"><h2>🌾 ${esc(t('app'))}</h2><div class="mut">${esc(t('acc_wait_pay'))}</div></div>`;
   else if(!ent.active||closable)html=paywallHtml(closable&&ent.active);
-  if(html){g.innerHTML=html;g.hidden=false;document.body.classList.add('gated')}
+  if(html){g.innerHTML=html;g.hidden=false;document.body.classList.add('gated');if(keepE&&$('#acc-e'))$('#acc-e').value=keepE;if(keepC&&$('#acc-code'))$('#acc-code').value=keepC}
   else{g.hidden=true;g.innerHTML='';document.body.classList.remove('gated')}
 }
 function showPaywall(){closable=active();gateMsg='';renderGate()}
@@ -103,7 +113,8 @@ async function afterLogin(){
   renderGate();
 }
 async function doAuth(kind){
-  const email=($('#acc-e')||{}).value.trim(),pw=($('#acc-p')||{}).value||'';
+  if(busy)return;
+  const email=(($('#acc-e')||{}).value||'').trim(),pw=($('#acc-p')||{}).value||'';
   if(!email||!pw){return}
   if(kind==='register'&&pw.length<8){gateMsg=t('acc_pass_hint');renderGate();return}
   setBusy(true);gateMsg='';
@@ -115,31 +126,41 @@ async function doAuth(kind){
   busy=false;renderGate();
 }
 async function checkout(tier){
+  if(busy)return;
   setBusy(true);gateMsg='';
   try{const j=await api('/functions/v1/checkout',{body:{tier,period,locale:F.S().lang}});if(!j||!j.url)throw new ApiErr('no_url');location.href=j.url;return}
   catch(e){gateMsg=msg(e)}
   busy=false;renderGate();
 }
 async function redeem(){
+  if(busy)return;
   const code=(($('#acc-code')||{}).value||'').trim();if(!code)return;
   setBusy(true);gateMsg='';
-  try{const e=await api('/rest/v1/rpc/redeem_promo',{body:{p_code:code}});ent=Object.assign({},e,{checked:Date.now()});wr(EK,ent);busy=false;closable=false;renderGate();F.toast(t('acc_promo_ok'));F.render();return}
+  try{const e=await api('/rest/v1/rpc/redeem_promo',{body:{p_code:code}});if(e&&e.error)throw new ApiErr(e.error,400);ent=Object.assign({},e,{checked:Date.now()});wr(EK,ent);busy=false;closable=false;renderGate();F.toast(t('acc_promo_ok'));F.render();return}
   catch(e){gateMsg=msg(e)}
   busy=false;renderGate();
 }
 async function portal(){
   try{const j=await api('/functions/v1/portal',{body:{}});if(j&&j.url)location.href=j.url}catch(e){F.toast(msg(e))}
 }
+let cbusy=false;
 async function cloudUp(){
+  if(cbusy)return;cbusy=true;
   try{await api('/rest/v1/user_backups?on_conflict=user_id',{headers:{prefer:'resolution=merge-duplicates'},body:{user_id:sess.user.id,data:F.S(),updated_at:new Date().toISOString()}});cloudInfo=new Date().toISOString();F.toast(t('acc_cloud_saved'));if(!$('#sheet').hidden)F.ACT.settings()}
   catch(e){F.toast(msg(e))}
+  finally{cbusy=false}
 }
 async function cloudDown(el){
+  if(cbusy)return;
   try{
     const r=await api('/rest/v1/user_backups?select=data,updated_at',{method:'GET'});
     if(!r||!r.length){F.toast(t('acc_cloud_none'));return}
     if(!el.dataset.sure){el.dataset.sure=1;el.textContent=t('sure');return}
-    const s=F.S();Object.keys(s).forEach(k=>delete s[k]);Object.assign(s,r[0].data);F.save();location.reload();
+    const d=r[0].data;
+    if(!d||d.v!==1||!Array.isArray(d.fields)){F.toast(t('badJson'));return}
+    const s=F.S(),clean=F.sanitize(d);
+    try{localStorage.setItem('fermer-data-v1-before-restore',JSON.stringify(s))}catch(e){}   // страховка: попередній стан лишається
+    Object.keys(s).forEach(k=>delete s[k]);Object.assign(s,clean);F.fixPlans();if(!F.save())return;location.reload();
   }catch(e){F.toast(msg(e))}
 }
 
@@ -160,7 +181,7 @@ function settingsHtml(){
 Object.assign(F.ACT,{
   'acc-mode':(el,e)=>{e&&e.preventDefault();mode=mode==='login'?'register':'login';gateMsg='';renderGate()},
   'acc-login':()=>doAuth('login'),'acc-register':()=>doAuth('register'),
-  'acc-forgot':async(el,e)=>{e&&e.preventDefault();const em=($('#acc-e')||{}).value.trim();if(!em)return;try{await api('/auth/v1/recover',{auth:false,body:{email:em}});gateMsg=t('acc_reset_sent')}catch(x){gateMsg=msg(x)}renderGate()},
+  'acc-forgot':async(el,e)=>{e&&e.preventDefault();const em=(($('#acc-e')||{}).value||'').trim();if(!em)return;try{await api('/auth/v1/recover',{auth:false,body:{email:em}});gateMsg=t('acc_reset_sent')}catch(x){gateMsg=msg(x)}renderGate()},
   'acc-logout':async(el,e)=>{e&&e.preventDefault();try{await api('/auth/v1/logout',{body:{}})}catch(x){}sess=null;ent=null;wr(AK,null);wr(EK,null);closable=false;mode='login';F.closeSheet();renderGate()},
   'acc-period':el=>{period=el.dataset.p;renderGate()},
   'acc-buy':el=>checkout(el.dataset.tier),
@@ -176,6 +197,7 @@ Object.assign(F.ACT,{
     if(ON&&creating&&lim!=null&&F.S().fields.length>=lim){F.toast(t('acc_limit_fields',lim));F.closeSheet();showPaywall();return}
     o(el,e)};
 });
+window.addEventListener('pageshow',e=>{if(e.persisted){busy=false;renderGate()}});
 document.addEventListener('change',e=>{if(e.target.id==='acc-lang'){const s=F.S();s.lang=e.target.value;F.save();F.render();renderGate()}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest&&e.target.closest('#gate')){const b=$('#gate [data-act="acc-login"],#gate [data-act="acc-register"],#gate [data-act="acc-redeem"]');if(b)b.click()}});
 document.addEventListener('visibilitychange',async()=>{if(ON&&sess&&!document.hidden&&(!active()||!$('#gate').hidden)){await refreshEnt();renderGate()}});
@@ -186,7 +208,7 @@ async function boot(){
   const q=new URLSearchParams(location.search),pay=q.get('pay');
   if(pay){try{history.replaceState(null,'',location.pathname)}catch(e){}}
   if(sess){
-    if(ent&&sess.user&&ent.user&&ent.user!==sess.user.id)ent=null;
+    if(!cachedOk())ent=ent&&ent.active?Object.assign({},ent,{active:false}):ent;
     renderGate();
     let e=await refreshEnt();
     if(pay==='ok'&&!active()){for(let i=0;i<10&&!active();i++){await new Promise(r=>setTimeout(r,2000));e=await refreshEnt()}}

@@ -1,5 +1,5 @@
 import { db, env, stripe } from '../_shared/env.ts';
-import { subscriptionRow, verifyStripeSignature } from '../_shared/stripe.ts';
+import { form, subscriptionRow, verifyStripeSignature } from '../_shared/stripe.ts';
 
 // Вебхук викликає Stripe (без JWT): деплоїти з --no-verify-jwt.
 Deno.serve(async (req: Request) => {
@@ -19,9 +19,20 @@ Deno.serve(async (req: Request) => {
         uid = p?.user_id;
       }
       if (uid) {
-        const row = subscriptionRow(obj, uid);
+        // Не довіряємо порядку доставки: беремо актуальний стан підписки зі Stripe.
+        let sub = obj;
+        if (ev.type !== 'customer.subscription.deleted') {
+          try { sub = await stripe(`subscriptions/${obj.id}`); } catch { sub = obj; }
+        }
+        // Дубль: друга живa підписка того ж клієнта (дві сесії Checkout) — скасовуємо нову. Платіж, якщо був, повертати вручну.
+        if (ev.type === 'customer.subscription.created' && obj.customer) {
+          const others = await stripe(`subscriptions?${form({ customer: obj.customer, status: 'all', limit: 10 })}`);
+          const dup = others.data?.some((x: { id: string; status: string }) => x.id !== obj.id && ['trialing', 'active', 'past_due', 'unpaid'].includes(x.status));
+          if (dup) { await stripe(`subscriptions/${obj.id}`, undefined, 'DELETE'); return new Response('duplicate canceled'); }
+        }
+        const row = subscriptionRow(sub, uid);
         if (row) await db('subscriptions?on_conflict=user_id', { method: 'POST', body: JSON.stringify(row) });
-        if (obj.status === 'trialing' || obj.status === 'active')
+        if (sub.status === 'trialing' || sub.status === 'active')
           await db(`profiles?user_id=eq.${uid}`, { method: 'PATCH', body: JSON.stringify({ trial_used: true }) });
       }
     }

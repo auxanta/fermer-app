@@ -41,9 +41,27 @@ jobs:
           PY
           done
           rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
-      - name: Fixed signing key and version
+      - name: Signing key and version
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS_SECRET: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS_SECRET: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS_SECRET: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          cp android-signing/fermer.keystore android/app/fermer.keystore
+          # Якщо задано секрети репозиторію — підписуємо приватним ключем. Інакше (лише тестові збірки) — відкритим тестовим ключем.
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > android/app/fermer.keystore
+            echo "FERMER_KS_PASS=$KS_PASS_SECRET" >> "$GITHUB_ENV"
+            echo "FERMER_KEY_PASS=${KEY_PASS_SECRET:-$KS_PASS_SECRET}" >> "$GITHUB_ENV"
+            echo "FERMER_KEY_ALIAS=${KEY_ALIAS_SECRET:-fermer}" >> "$GITHUB_ENV"
+            echo "Підпис: приватний ключ із секретів"
+          else
+            cp android-signing/fermer.keystore android/app/fermer.keystore
+            echo "FERMER_KS_PASS=fermer123" >> "$GITHUB_ENV"
+            echo "FERMER_KEY_PASS=fermer123" >> "$GITHUB_ENV"
+            echo "FERMER_KEY_ALIAS=fermer" >> "$GITHUB_ENV"
+            echo "::warning::Підпис відкритим тестовим ключем. Для публічного релізу додайте секрети ANDROID_KEYSTORE_B64 та ANDROID_KEYSTORE_PASSWORD."
+          fi
           sed -i "s/versionCode 1/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"0.${{ github.run_number }}\"/" android/app/build.gradle
           cat >> android/app/build.gradle <<'GRADLE'
 
@@ -51,9 +69,9 @@ jobs:
               signingConfigs {
                   fermer {
                       storeFile file('fermer.keystore')
-                      storePassword 'fermer123'
-                      keyAlias 'fermer'
-                      keyPassword 'fermer123'
+                      storePassword System.getenv('FERMER_KS_PASS')
+                      keyAlias System.getenv('FERMER_KEY_ALIAS')
+                      keyPassword System.getenv('FERMER_KEY_PASS')
                   }
               }
               buildTypes {
